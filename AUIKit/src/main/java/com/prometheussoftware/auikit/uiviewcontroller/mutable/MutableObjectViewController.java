@@ -51,15 +51,34 @@ import java.util.Set;
 
 public abstract class MutableObjectViewController <ObjectType extends BaseModel & MutableProtocol.Field, UpdateObjectType extends BaseModel & MutableProtocol.Field> extends UIViewController implements MutableProtocol.ViewController<ObjectType,UpdateObjectType, MutableUpdateObject<ObjectType,UpdateObjectType>>, ViewControllerTransition, ItemsListProtocol.VC, ItemsListProtocol.EditingListVC, ItemsListProtocol.VCTransitionDelegate, ItemsListProtocol.UpdateDelegate, ViewControllerTransition.Delegate, UITableViewProtocol.TableViewData {
 
+    private class Section extends BaseModel {
+        UIView header;
+        UIView footer;
+        ArrayList<UIView> cells;
+
+        Section(UIView header, UIView footer, ArrayList<UIView> cells) {
+            super();
+            this.header = header;
+            this.footer = footer;
+            this.cells = cells;
+        }
+
+        UIView cellForRowAtIndexPath(IndexPath indexPath) {
+            return cells.get(indexPath.row);
+        }
+    }
+
     private UIScrollview scrollview;
-    protected HashMap<Integer, Set> selectedSets = new HashMap<>();
     private boolean isEditable;
     private IndexPath selectedIndexPath;
     private ItemsListProtocol.SelectionActionHandler selectedActionHandler;
     private ItemsListProtocol.UpdateDelegate updateDelegate = this;
     private MutableProtocol.TransitionDelegate transitionMutableVCDelegate;
     public boolean allowsMultipleSelection;
+
+    protected Map<Integer, Set> selectedSets = new HashMap<>();
     protected Map<Integer, UIDatePickerView> dateCellInfoObjects = new HashMap();
+    private Map<Integer, Section> sections = new HashMap();
 
     public MutableObjectViewController() {
         super();
@@ -79,6 +98,11 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         scrollview = new UIScrollview();
         view().addSubview(scrollview);
         constraintViews();
+    }
+
+    @Override
+    public void initIsEditable() {
+        setIsEditable(true);
     }
 
     public boolean isEditable() {
@@ -111,6 +135,11 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         if (!(obj instanceof MutableUpdateObject)) return;
         obj.UpdatedObject.setUpdateDelegate(this);
         didResetUpdateObject(obj.UpdatedObject);
+    }
+
+    @Override
+    public void updateObjectDidUpdateKey(MutableProtocol.Field object, String key) {
+        MutableProtocol.ViewController.super.updateObjectDidUpdateKey(object, key);
     }
 
     @Override
@@ -342,11 +371,6 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
     }
 
     @Override
-    public void initIsEditable() {
-        setIsEditable(true);
-    }
-
-    @Override
     public boolean userInteractionEnabledForSingleCellAtIndexPath(IndexPath indexPath) {
         return isEditable;
     }
@@ -492,35 +516,145 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         reload();
     }
 
-    @Override
-    public void handleSelectionAtIndexPath(IndexPath indexPath) {
-        int section = indexPath.section;
+    //region list
 
-        if (canTransitionToPresentingSelectionVCInSection(section) && hasTypesForSection(section)) {
-            ViewControllerCallback callback = createPresentingSelectionVCAtIndexPath(indexPath);
-            UIViewController vc = callback.VC();
-            if (callback.VC() != null)
-                runOnUiThread(() -> presentSelectionVCAtIndexPath(vc, indexPath));
+    private int numberOfRowsInListSection(int section) {
+        int count = ArrayUtility.nonnullArrayList(listItemsForListInSection(section)).size();
+        int type = listTypeForListInSection(section);
+
+        return isEditing() && canAddItemToListOfType(type) ? count + 1 : count;
+    }
+
+    public boolean isAddIndexPath (IndexPath indexPath) {
+        if (typeForSection(indexPath.section) != MutableProtocol.FIELD_TYPE.LIST)
+            return false;
+
+        int count = listItemsForListInSection(indexPath.section).size();
+        return count <= indexPath.row;
+    }
+
+    public IndexPath indexPathForItem (ViewContentProtocol.Placeholder item) {
+        for (int i=0; i<numberOfSectionsInTableView(); i++) {
+            MutableProtocol.FIELD_TYPE type = typeForSection(i);
+            if (type != MutableProtocol.FIELD_TYPE.LIST) continue;
+
+            List arr = listItemsForListInSection(i);
+            if (arr.contains(item)) {
+                return new IndexPath(i, arr.indexOf(item));
+            }
+        }
+        return null;
+    }
+
+    public <T extends ViewContentProtocol.Placeholder> void setItemsForListOfType(List<T> items, int type) {
+        ArrayList arr = listItemsForListOfType(type);
+        arr.clear();
+        ArrayUtility.addUniqueObjectsFromArray(arr, items);
+        object().UpdatedObject.setValueForSectionType(arr, type);
+        updateListOfType(type);
+    }
+
+    public <T extends ViewContentProtocol.Placeholder> void setItemsForListOfType(ArrayPropertyProtocol<T> items, int type) {
+        object().UpdatedObject.setValueForSectionType(items, type);
+        updateListOfType(type);
+    }
+
+    private void updateListOfType(int type) {
+        Map<Integer, Set> selectedSets = this.selectedSets;
+        resetSelectedSets();
+        this.selectedSets = selectedSets;
+        reload();
+        didFinishUpdatesInListOfType(type);
+    }
+
+    public <T extends ViewContentProtocol.Placeholder> boolean addItemToListOfType (T item, int type) {
+        if (item == null) return false;
+        return addItemsToListOfType(List.of(item), type).size() == 0;
+    }
+
+    public <T extends ViewContentProtocol.Placeholder> void deleteItemFromListOfType (T item, int type) {
+        if (item == null) return;
+        deleteItemsFromListOfType(List.of(item), type);
+    }
+
+    public <T extends ViewContentProtocol.Placeholder> List<T> addItemsToListOfType (List<T> items,int type) {
+        resetSelectedSets();
+        List<IndexPath> addIndexPaths = new ArrayList<>();
+        List<IndexPath> replaceIndexPaths = new ArrayList<>();
+
+        ArrayList arr = listItemsForListOfType(type);
+        List existing = ArrayUtility.addOrReplaceUniqueObjectsFromArray(arr, items);
+        object().UpdatedObject.setValueForSectionType(arr, type);
+
+        for (T item : items) {
+            IndexPath path = indexPathForItem(item);
+            if (path != null) {
+                if (existing.contains(item))
+                    replaceIndexPaths.add(path);
+                else
+                    addIndexPaths.add(path);
+            }
+        }
+
+        insertRowsAtIndexPaths(addIndexPaths);
+        reloadIndexPaths(replaceIndexPaths);
+        didFinishUpdatesInListOfType(type);
+
+        return existing;
+    }
+
+    public <T extends ViewContentProtocol.Placeholder> void deleteItemsFromListOfType (List<T> items, int type) {
+        List<IndexPath> indexPaths = new ArrayList<>();
+        boolean canAdd = canAddItemToListOfType(type);
+
+        for (T item : items) {
+            IndexPath path = indexPathForItem(item);
+            if (path != null)
+                indexPaths.add(path);
+        }
+
+        listItemsForListOfType(type).removeAll(items);
+        resetSelectedSets();
+        if (canAdd) {
+            removeRowsAtIndexPaths(indexPaths);
         }
         else {
-            didSelectSection(section);
+            reload();
         }
+        didFinishUpdatesInListOfType(type);
+    }
+
+    public void deleteAllItemsFromListOfType (int type) {
+        ArrayList arr = listItemsForListOfType(type);
+        arr.clear();
+        object().UpdatedObject.setValueForSectionType(arr, type);
+        reload();
+        didFinishUpdatesInListOfType(type);
+    }
+
+    private void didFinishUpdatesInListOfType(int type) {
+        if (updateDelegate != null) updateDelegate.itemsListVCDidUpdateItemsInListOfType(this, listItemsForListOfType(type), type);
     }
 
     @Override
-    public void presentSelectionVCAtIndexPath(UIViewController VC, IndexPath indexPath) {
-        if (transitionMutableVCDelegate != null && transitionMutableVCDelegate != this) {
-            if (transitionMutableVCDelegate.shouldHandlePresentSelectionVCAtIndexPath(VC, indexPath)) {
-                transitionMutableVCDelegate.presentSelectionVCAtIndexPath(VC, indexPath);
-            }
-            else {
-                pushViewController(VC,true);
-            }
-        }
-        else {
-            pushViewController(VC,true);
-        }
+    public <T extends ViewContentProtocol.Placeholder> ArrayList<T> listItemsForListOfType(int type) {
+        return object().UpdatedObject.arrayForSectionType(type);
     }
+
+    @Override
+    public boolean canSelectItemsInListOfType(int type) {
+        return ItemsListProtocol.VC.super.canSelectItemsInListOfType(type);
+    }
+
+    protected boolean shouldSelectItemsInListOfType (int type) {
+        int max = maxMultipleSelectionForListOfType(type);
+        return !allowsMultipleSelection || max == 1 || selectedSetsInListOfType(type).size() < max;
+    }
+
+    //endregion
+
+
+    //region table view
 
     @Override
     public int heightForHeaderInSection(int section) {
@@ -529,6 +663,11 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         if (isHeaderSection(section) && !hideSection(section))
             return hasTitleForHeaderInSection(section) ? App.constants().Table_Section_Header_Height() : App.constants().Table_Section_Header_Short_Height();
         return 0;
+    }
+
+    @Override
+    public UIView viewForHeaderInSection(int section) {
+        return UITableViewProtocol.TableViewData.super.viewForHeaderInSection(section);
     }
 
     @Override
@@ -645,311 +784,6 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
     }
 
     @Override
-    public void updateObjectDidUpdateKey(MutableProtocol.Field object, String key) {
-        MutableProtocol.ViewController.super.updateObjectDidUpdateKey(object, key);
-    }
-
-    @Override
-    public void handleTransitionToViewControllerForListItemAtIndexPath(UIViewController VC, UIViewController sourceVC, ViewContentProtocol.Placeholder item, IndexPath indexPath) {
-        pushViewController(VC, true);
-    }
-
-    public void handleTransitionToViewControllerForListItemAtIndexPath(UIViewController VC, ViewContentProtocol.Placeholder item, IndexPath indexPath) {
-        if (VC.transitionDelegate() == null) VC.setTransitionDelegate(this);
-        if (!dispatchTransitionVCDelegateToTransitionToViewController(VC, this, item, indexPath))
-            pushViewController(VC, true);
-    }
-
-    public boolean dispatchTransitionVCDelegateToTransitionToViewController (UIViewController VC, UIViewController sourceVC, ViewContentProtocol.Placeholder item, IndexPath indexPath) {
-        if (transitionVCDelegate() != null) {
-            transitionVCDelegate().handleTransitionToViewControllerForListItemAtIndexPath(VC, sourceVC, item, indexPath);
-            return true;
-        }
-        return false;
-    }
-
-    public void dispatchTransitionVCDelegateToDismissDestinationViewController (UIViewController VC) {
-        if (transitionVCDelegate() != null) transitionVCDelegate().handleDismissDestinationViewController(VC);
-    }
-
-    @Override
-    public void handleDismissDestinationViewController(UIViewController VC) {
-        popViewControllerAnimated(true);
-    }
-
-    @Override
-    public <T extends ViewContentProtocol.Placeholder> UITableViewCell.ACCESSORY_TYPE accessoryTypeForSelectedListItemInListOfType(T item, int type) {
-
-        int section = listSectionForListType(type);
-        ItemsListProtocol.LIST_ITEM_SELECTED_ACTION action = selectedActionHandler.action(section);
-        switch (action) {
-            case TRANSITION_TO_DETAIL:
-                return UITableViewCell.ACCESSORY_TYPE.DISCLOSURE_INDICATOR;
-            case SELECT:
-                return UITableViewCell.ACCESSORY_TYPE.CHECKMARK;
-            default:
-                return UITableViewCell.ACCESSORY_TYPE.NONE;
-        }
-    }
-
-    @Override
-    public <T extends ViewContentProtocol.Placeholder> UITableViewCell.ACCESSORY_TYPE accessoryTypeForDeselectedListItemInListOfType(T item, int type) {
-
-        int section = listSectionForListType(type);
-        ItemsListProtocol.LIST_ITEM_SELECTED_ACTION action = selectedActionHandler.action(section);
-        switch (action) {
-            case TRANSITION_TO_DETAIL:
-                return UITableViewCell.ACCESSORY_TYPE.DISCLOSURE_INDICATOR;
-            default:
-                return UITableViewCell.ACCESSORY_TYPE.NONE;
-        }
-    }
-
-    @Override
-    public <T extends ViewContentProtocol.Placeholder> UITableViewCell.ACCESSORY_TYPE accessoryTypeForSingleDeselectedListItemInListOfType(T item, int type) {
-
-        int section = listSectionForListType(type);
-        ItemsListProtocol.LIST_ITEM_SELECTED_ACTION action = selectedActionHandler.action(section);
-        switch (action) {
-            case TRANSITION_TO_DETAIL:
-                return UITableViewCell.ACCESSORY_TYPE.DISCLOSURE_INDICATOR;
-            default:
-                return UITableViewCell.ACCESSORY_TYPE.NONE;
-        }
-    }
-
-    public boolean isAddIndexPath (IndexPath indexPath) {
-        if (typeForSection(indexPath.section) != MutableProtocol.FIELD_TYPE.LIST)
-            return false;
-
-        int count = listItemsForListInSection(indexPath.section).size();
-        return count <= indexPath.row;
-    }
-
-    public IndexPath indexPathForItem (ViewContentProtocol.Placeholder item) {
-        for (int i=0; i<numberOfSectionsInTableView(); i++) {
-            MutableProtocol.FIELD_TYPE type = typeForSection(i);
-            if (type != MutableProtocol.FIELD_TYPE.LIST) continue;
-
-            List arr = listItemsForListInSection(i);
-            if (arr.contains(item)) {
-                return new IndexPath(i, arr.indexOf(item));
-            }
-        }
-        return null;
-    }
-
-    @Override
-    public boolean isSelectedRowAtIndexPath(IndexPath indexPath) {
-        int type = listTypeForListInSection(indexPath.section);
-        if (!canSelectItemsInListOfType(type)) return false;
-        ViewContentProtocol.Placeholder object = listItemAtIndexPath(indexPath);
-        Set set = selectedSetsInListOfType(type);
-        return set != null && set.contains(object);
-    }
-
-    protected Set selectedSetsInListOfType (int type) {
-        return selectedSets.get(type);
-    }
-
-    @Override
-    public void didSelectListItemAtIndexPath(ViewContentProtocol.Placeholder item, IndexPath indexPath) {
-        if (selectedActionHandler.action(indexPath.section) == ItemsListProtocol.LIST_ITEM_SELECTED_ACTION.TRANSITION_TO_DETAIL)
-            presentTransitioningViewControllerWithItemAtIndexPath(item, indexPath);
-    }
-
-    public <T extends ViewContentProtocol.Placeholder> void setItemsForListOfType(List<T> items, int type) {
-        ArrayList arr = listItemsForListOfType(type);
-        arr.clear();
-        ArrayUtility.addUniqueObjectsFromArray(arr, items);
-        object().UpdatedObject.setValueForSectionType(arr, type);
-        updateListOfType(type);
-    }
-
-    public <T extends ViewContentProtocol.Placeholder> void setItemsForListOfType(ArrayPropertyProtocol<T> items, int type) {
-        object().UpdatedObject.setValueForSectionType(items, type);
-        updateListOfType(type);
-    }
-
-    private void updateListOfType(int type) {
-        HashMap<Integer, Set> selectedSets = this.selectedSets;
-        resetSelectedSets();
-        this.selectedSets = selectedSets;
-        reload();
-        didFinishUpdatesInListOfType(type);
-    }
-
-    public <T extends ViewContentProtocol.Placeholder> boolean addItemToListOfType (T item, int type) {
-        if (item == null) return false;
-        return addItemsToListOfType(List.of(item), type).size() == 0;
-    }
-
-    public <T extends ViewContentProtocol.Placeholder> void deleteItemFromListOfType (T item, int type) {
-        if (item == null) return;
-        deleteItemsFromListOfType(List.of(item), type);
-    }
-
-    public <T extends ViewContentProtocol.Placeholder> List<T> addItemsToListOfType (List<T> items,int type) {
-        resetSelectedSets();
-        List<IndexPath> addIndexPaths = new ArrayList<>();
-        List<IndexPath> replaceIndexPaths = new ArrayList<>();
-
-        ArrayList arr = listItemsForListOfType(type);
-        List existing = ArrayUtility.addOrReplaceUniqueObjectsFromArray(arr, items);
-        object().UpdatedObject.setValueForSectionType(arr, type);
-
-        for (T item : items) {
-            IndexPath path = indexPathForItem(item);
-            if (path != null) {
-                if (existing.contains(item))
-                    replaceIndexPaths.add(path);
-                else
-                    addIndexPaths.add(path);
-            }
-        }
-
-        insertRowsAtIndexPaths(addIndexPaths);
-        reloadIndexPaths(replaceIndexPaths);
-        didFinishUpdatesInListOfType(type);
-
-        return existing;
-    }
-
-    public <T extends ViewContentProtocol.Placeholder> void deleteItemsFromListOfType (List<T> items, int type) {
-        List<IndexPath> indexPaths = new ArrayList<>();
-        boolean canAdd = canAddItemToListOfType(type);
-
-        for (T item : items) {
-            IndexPath path = indexPathForItem(item);
-            if (path != null)
-                indexPaths.add(path);
-        }
-
-        listItemsForListOfType(type).removeAll(items);
-        resetSelectedSets();
-        if (canAdd) {
-            removeRowsAtIndexPaths(indexPaths);
-        }
-        else {
-            reload();
-        }
-        didFinishUpdatesInListOfType(type);
-    }
-
-    public void deleteAllItemsFromListOfType (int type) {
-        ArrayList arr = listItemsForListOfType(type);
-        arr.clear();
-        object().UpdatedObject.setValueForSectionType(arr, type);
-        reload();
-        didFinishUpdatesInListOfType(type);
-    }
-
-    private void didFinishUpdatesInListOfType(int type) {
-        if (updateDelegate != null) updateDelegate.itemsListVCDidUpdateItemsInListOfType(this, listItemsForListOfType(type), type);
-    }
-
-    @Override
-    public <T extends ViewContentProtocol.Placeholder> ArrayList<T> listItemsForListOfType(int type) {
-        return object().UpdatedObject.arrayForSectionType(type);
-    }
-
-    @Override
-    public boolean canSelectItemsInListOfType(int type) {
-        return ItemsListProtocol.VC.super.canSelectItemsInListOfType(type);
-    }
-
-    @Override
-    public ViewControllerCallback transitioningViewControllerForItemAtIndexPath(ViewContentProtocol.Placeholder item, IndexPath indexPath) {
-        return createPresentingSelectionVCForItemAtIndexPath(item, indexPath);
-    }
-
-    @Override
-    public void presentTransitioningViewControllerWithItemAtIndexPath(ViewContentProtocol.Placeholder item, IndexPath indexPath) {
-        UIViewController VC = transitioningViewControllerForItemAtIndexPath(item, indexPath).VC();
-        handleTransitionToViewControllerForListItemAtIndexPath(VC, item, indexPath);
-    }
-
-    protected boolean shouldSelectItemsInListOfType (int type) {
-        int max = maxMultipleSelectionForListOfType(type);
-        return !allowsMultipleSelection || max == 1 || selectedSetsInListOfType(type).size() < max;
-    }
-
-    protected void setSelectedObject (ViewContentProtocol.Placeholder obj) {
-        setSelectedObject(obj, false);
-    }
-
-    protected void setSelectedObject (ViewContentProtocol.Placeholder obj, boolean reload) {
-        if (obj == null) return;
-
-        IndexPath indexPath = indexPathForItem(obj);
-        int type = listTypeForListInSection(indexPath.section);
-
-        if (!canSelectItemsInListOfType(type)) return;
-
-        Set set = selectedSetsInListOfType(type);
-        Set selectedObjects = set != null ? set : new HashSet<>();
-
-        if (!allowsMultipleSelection || maxMultipleSelectionForListOfType(type) == 1)
-            selectedObjects.clear();
-        if (shouldSelectItemsInListOfType(type))
-            selectedObjects.add(obj);
-
-        setSelectedObjectsWithSetInListOfType(selectedObjects, type, reload);
-    }
-
-    private void setDeselectedObject(ViewContentProtocol.Placeholder item) {
-        setDeselectedObject(item, true);
-    }
-
-    private void setDeselectedObject(ViewContentProtocol.Placeholder obj, boolean reload) {
-        if (obj == null) return;
-
-        IndexPath indexPath = indexPathForItem(obj);
-        int type = listTypeForListInSection(indexPath.section);
-        Set set = selectedSetsInListOfType(type);
-        Set selectedObjects = new HashSet<>(set);
-
-        selectedObjects.remove(obj);
-        setSelectedObjectsWithSetInListOfType(selectedObjects, type, reload);
-    }
-
-
-    protected void resetSelectedSets() {
-        this.selectedSets = new HashMap<>();
-    }
-
-    protected void resetSelectedSetsReload() {
-        resetSelectedSets();
-        selectedIndexPath = null;
-        reload();
-    }
-
-    protected void resetSelectedSetsInListOfType (int type) {
-        setSelectedObjectsWithSetInListOfType(new HashSet(), type, true);
-    }
-
-    protected void setAllSelectedSetsInListOfType (int type) {
-        List arr = listItemsForListOfType(type);
-        setSelectedObjectsWithSetInListOfType(new HashSet<>(arr), type, true);
-    }
-
-    protected void setSelectedObjectsWithSetInListOfType (Set selectedObjects, int type) {
-        setSelectedObjectsWithSetInListOfType(selectedObjects, type, true);
-    }
-
-    protected void setSelectedObjectsWithSetInListOfType (Set selectedObjects, int type, boolean reload) {
-        if (!canSelectItemsInListOfType(type)) return;
-
-        if (selectedObjects == null)
-            selectedSets.remove(type);
-        else
-            selectedSets.put(type, selectedObjects);
-        if (reload) reload();
-    }
-
-    //region table view
-
-    @Override
     public int numberOfRowsInSection(int section) {
         if (!hasValueForSection(section) || hideSection(section)) return 0;
 
@@ -975,15 +809,20 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         return 1;
     }
 
-    private int numberOfRowsInListSection(int section) {
-        int count = ArrayUtility.nonnullArrayList(listItemsForListInSection(section)).size();
-        int type = listTypeForListInSection(section);
+    protected UIView dequeueReusableCellForIndexPath (IndexPath indexPath) {
+        Section sec = sections.get(indexPath.section);
+        if (sec == null) return null;
+        return sec.cellForRowAtIndexPath(indexPath);
+    }
 
-        return isEditing() && canAddItemToListOfType(type) ? count + 1 : count;
+    protected UIView dequeueReusableHeaderFooterInSection (int section, UITableViewProtocol.ACCESSORY_VIEW_TYPE type) {
+        return type == UITableViewProtocol.ACCESSORY_VIEW_TYPE.HEADER ? sections.get(section).header : sections.get(section).footer;
     }
 
     @Override
     public UIView cellForNonDateRowAtIndexPath(IndexPath indexPath) {
+
+        UIView view = dequeueReusableCellForIndexPath(indexPath);
         int section = indexPath.section;
         MutableProtocol.FIELD_TYPE type = typeForSection(section);
         boolean isEditable = canEditSection(section);
@@ -991,7 +830,12 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         switch (type) {
             case SELECTION:
             case LABEL: {
-                BaseTableViewCell cell = new BaseTableViewCell(UITableViewCell.STYLE.SUBTITLE);
+                BaseTableViewCell cell;
+                if (view instanceof BaseTableViewCell)
+                    cell = (BaseTableViewCell)view;
+                else
+                    cell = new BaseTableViewCell(UITableViewCell.STYLE.SUBTITLE);
+
                 cell.setSelectionStyle(UITableViewCell.SELECTION_STYLE.NONE);
                 cell.setAccessoryType(hasAccessoryForSection(section) ? UITableViewCell.ACCESSORY_TYPE.DISCLOSURE_INDICATOR : UITableViewCell.ACCESSORY_TYPE.NONE);
 
@@ -1314,6 +1158,213 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
             }
             if (callback != null) callback.returns((T) obj);
         });
+    }
+
+    //endregion
+
+
+    //region select
+
+    @Override
+    public void handleSelectionAtIndexPath(IndexPath indexPath) {
+        int section = indexPath.section;
+
+        if (canTransitionToPresentingSelectionVCInSection(section) && hasTypesForSection(section)) {
+            ViewControllerCallback callback = createPresentingSelectionVCAtIndexPath(indexPath);
+            UIViewController vc = callback.VC();
+            if (callback.VC() != null)
+                runOnUiThread(() -> presentSelectionVCAtIndexPath(vc, indexPath));
+        }
+        else {
+            didSelectSection(section);
+        }
+    }
+
+    @Override
+    public void presentSelectionVCAtIndexPath(UIViewController VC, IndexPath indexPath) {
+        if (transitionMutableVCDelegate != null && transitionMutableVCDelegate != this) {
+            if (transitionMutableVCDelegate.shouldHandlePresentSelectionVCAtIndexPath(VC, indexPath)) {
+                transitionMutableVCDelegate.presentSelectionVCAtIndexPath(VC, indexPath);
+            }
+            else {
+                pushViewController(VC,true);
+            }
+        }
+        else {
+            pushViewController(VC,true);
+        }
+    }
+
+    @Override
+    public ViewControllerCallback transitioningViewControllerForItemAtIndexPath(ViewContentProtocol.Placeholder item, IndexPath indexPath) {
+        return createPresentingSelectionVCForItemAtIndexPath(item, indexPath);
+    }
+
+    @Override
+    public void presentTransitioningViewControllerWithItemAtIndexPath(ViewContentProtocol.Placeholder item, IndexPath indexPath) {
+        UIViewController VC = transitioningViewControllerForItemAtIndexPath(item, indexPath).VC();
+        handleTransitionToViewControllerForListItemAtIndexPath(VC, item, indexPath);
+    }
+
+    @Override
+    public void handleTransitionToViewControllerForListItemAtIndexPath(UIViewController VC, UIViewController sourceVC, ViewContentProtocol.Placeholder item, IndexPath indexPath) {
+        pushViewController(VC, true);
+    }
+
+    public void handleTransitionToViewControllerForListItemAtIndexPath(UIViewController VC, ViewContentProtocol.Placeholder item, IndexPath indexPath) {
+        if (VC.transitionDelegate() == null) VC.setTransitionDelegate(this);
+        if (!dispatchTransitionVCDelegateToTransitionToViewController(VC, this, item, indexPath))
+            pushViewController(VC, true);
+    }
+
+    public boolean dispatchTransitionVCDelegateToTransitionToViewController (UIViewController VC, UIViewController sourceVC, ViewContentProtocol.Placeholder item, IndexPath indexPath) {
+        if (transitionVCDelegate() != null) {
+            transitionVCDelegate().handleTransitionToViewControllerForListItemAtIndexPath(VC, sourceVC, item, indexPath);
+            return true;
+        }
+        return false;
+    }
+
+    public void dispatchTransitionVCDelegateToDismissDestinationViewController (UIViewController VC) {
+        if (transitionVCDelegate() != null) transitionVCDelegate().handleDismissDestinationViewController(VC);
+    }
+
+    @Override
+    public void handleDismissDestinationViewController(UIViewController VC) {
+        popViewControllerAnimated(true);
+    }
+
+    @Override
+    public <T extends ViewContentProtocol.Placeholder> UITableViewCell.ACCESSORY_TYPE accessoryTypeForSelectedListItemInListOfType(T item, int type) {
+
+        int section = listSectionForListType(type);
+        ItemsListProtocol.LIST_ITEM_SELECTED_ACTION action = selectedActionHandler.action(section);
+        switch (action) {
+            case TRANSITION_TO_DETAIL:
+                return UITableViewCell.ACCESSORY_TYPE.DISCLOSURE_INDICATOR;
+            case SELECT:
+                return UITableViewCell.ACCESSORY_TYPE.CHECKMARK;
+            default:
+                return UITableViewCell.ACCESSORY_TYPE.NONE;
+        }
+    }
+
+    @Override
+    public <T extends ViewContentProtocol.Placeholder> UITableViewCell.ACCESSORY_TYPE accessoryTypeForDeselectedListItemInListOfType(T item, int type) {
+
+        int section = listSectionForListType(type);
+        ItemsListProtocol.LIST_ITEM_SELECTED_ACTION action = selectedActionHandler.action(section);
+        switch (action) {
+            case TRANSITION_TO_DETAIL:
+                return UITableViewCell.ACCESSORY_TYPE.DISCLOSURE_INDICATOR;
+            default:
+                return UITableViewCell.ACCESSORY_TYPE.NONE;
+        }
+    }
+
+    @Override
+    public <T extends ViewContentProtocol.Placeholder> UITableViewCell.ACCESSORY_TYPE accessoryTypeForSingleDeselectedListItemInListOfType(T item, int type) {
+
+        int section = listSectionForListType(type);
+        ItemsListProtocol.LIST_ITEM_SELECTED_ACTION action = selectedActionHandler.action(section);
+        switch (action) {
+            case TRANSITION_TO_DETAIL:
+                return UITableViewCell.ACCESSORY_TYPE.DISCLOSURE_INDICATOR;
+            default:
+                return UITableViewCell.ACCESSORY_TYPE.NONE;
+        }
+    }
+
+    @Override
+    public boolean isSelectedRowAtIndexPath(IndexPath indexPath) {
+        int type = listTypeForListInSection(indexPath.section);
+        if (!canSelectItemsInListOfType(type)) return false;
+        ViewContentProtocol.Placeholder object = listItemAtIndexPath(indexPath);
+        Set set = selectedSetsInListOfType(type);
+        return set != null && set.contains(object);
+    }
+
+    protected Set selectedSetsInListOfType (int type) {
+        return selectedSets.get(type);
+    }
+
+    @Override
+    public void didSelectListItemAtIndexPath(ViewContentProtocol.Placeholder item, IndexPath indexPath) {
+        if (selectedActionHandler.action(indexPath.section) == ItemsListProtocol.LIST_ITEM_SELECTED_ACTION.TRANSITION_TO_DETAIL)
+            presentTransitioningViewControllerWithItemAtIndexPath(item, indexPath);
+    }
+
+    protected void setSelectedObject (ViewContentProtocol.Placeholder obj) {
+        setSelectedObject(obj, false);
+    }
+
+    protected void setSelectedObject (ViewContentProtocol.Placeholder obj, boolean reload) {
+        if (obj == null) return;
+
+        IndexPath indexPath = indexPathForItem(obj);
+        int type = listTypeForListInSection(indexPath.section);
+
+        if (!canSelectItemsInListOfType(type)) return;
+
+        Set set = selectedSetsInListOfType(type);
+        Set selectedObjects = set != null ? set : new HashSet<>();
+
+        if (!allowsMultipleSelection || maxMultipleSelectionForListOfType(type) == 1)
+            selectedObjects.clear();
+        if (shouldSelectItemsInListOfType(type))
+            selectedObjects.add(obj);
+
+        setSelectedObjectsWithSetInListOfType(selectedObjects, type, reload);
+    }
+
+    private void setDeselectedObject(ViewContentProtocol.Placeholder item) {
+        setDeselectedObject(item, true);
+    }
+
+    private void setDeselectedObject(ViewContentProtocol.Placeholder obj, boolean reload) {
+        if (obj == null) return;
+
+        IndexPath indexPath = indexPathForItem(obj);
+        int type = listTypeForListInSection(indexPath.section);
+        Set set = selectedSetsInListOfType(type);
+        Set selectedObjects = new HashSet<>(set);
+
+        selectedObjects.remove(obj);
+        setSelectedObjectsWithSetInListOfType(selectedObjects, type, reload);
+    }
+
+    protected void resetSelectedSets() {
+        this.selectedSets = new HashMap<>();
+    }
+
+
+    protected void resetSelectedSetsReload() {
+        resetSelectedSets();
+        selectedIndexPath = null;
+        reload();
+    }
+
+    protected void resetSelectedSetsInListOfType (int type) {
+        setSelectedObjectsWithSetInListOfType(new HashSet(), type, true);
+    }
+
+    protected void setAllSelectedSetsInListOfType (int type) {
+        List arr = listItemsForListOfType(type);
+        setSelectedObjectsWithSetInListOfType(new HashSet<>(arr), type, true);
+    }
+
+    protected void setSelectedObjectsWithSetInListOfType (Set selectedObjects, int type) {
+        setSelectedObjectsWithSetInListOfType(selectedObjects, type, true);
+    }
+
+    protected void setSelectedObjectsWithSetInListOfType (Set selectedObjects, int type, boolean reload) {
+        if (!canSelectItemsInListOfType(type)) return;
+
+        if (selectedObjects == null)
+            selectedSets.remove(type);
+        else
+            selectedSets.put(type, selectedObjects);
+        if (reload) reload();
     }
 
     @Override

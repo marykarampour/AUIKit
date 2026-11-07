@@ -300,22 +300,7 @@ public interface UITableViewProtocol {
     }
 
     enum ACCESSORY_VIEW_TYPE {
-        HEADER(0),
-        FOOTER(1);
-
-        private final int value;
-        private static final HashMap<Integer, ACCESSORY_VIEW_TYPE> map = new HashMap<>();
-
-        static  {
-            for (ACCESSORY_VIEW_TYPE row : values()) {
-                map.put(row.value, row);
-            }
-        }
-
-        ACCESSORY_VIEW_TYPE(int i) {
-            value = i;
-        }
-
-        public int intValue() { return value; }
+        HEADER,
+        FOOTER
     }
 }
