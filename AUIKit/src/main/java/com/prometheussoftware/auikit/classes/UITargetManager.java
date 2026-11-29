@@ -48,6 +48,9 @@ public final class UITargetManager {
         }
     }
 
+    //control -> manager -> actions ->
+    //obj1 [- - - -]
+    //obj2 [- - - -]
     private Map<Object, Actions> targets = new HashMap();
     private Delegate delegate;
 
@@ -147,23 +150,11 @@ public final class UITargetManager {
     //region targets
 
     public void setTarget(UITargetDelegate.TouchUp target) {
-        Actions actions = targets.get(this);
-        if (actions == null) {
-            actions = new Actions();
-            targets.put(this, actions);
-        }
-
-        Actions.addTargetToDelegates(actions, this, target);
+        setTarget(target, this);
     }
 
     public void setKeyTarget(UITargetDelegate.KeyUp target) {
-        Actions actions = targets.get(this);
-        if (actions == null) {
-            actions = new Actions();
-            targets.put(this, actions);
-        }
-
-        Actions.addTargetToDelegates(targets.get(this), this, target);
+        setKeyTarget(target, this);
     }
 
     /** @apiNote It does not distinguish between different instances
@@ -173,13 +164,43 @@ public final class UITargetManager {
      *  multiTargetEnabled = false to guarantee unique action on each
      *  touch event */
     public void addTarget(Object ID, UITargetDelegate target) {
+        addTarget(ID, target, ID);
+    }
+
+    public void setTarget(UITargetDelegate.TouchUp target, Object identifier) {
+        Actions actions = targets.get(this);
+        if (actions == null) {
+            actions = new Actions();
+            targets.put(this, actions);
+        }
+
+        Actions.addTargetToDelegates(actions, identifier, target);
+    }
+
+    public void setKeyTarget(UITargetDelegate.KeyUp target, Object identifier) {
+        Actions actions = targets.get(this);
+        if (actions == null) {
+            actions = new Actions();
+            targets.put(this, actions);
+        }
+
+        Actions.addTargetToDelegates(targets.get(this), identifier, target);
+    }
+
+    /** @apiNote It does not distinguish between different instances
+     * of the same lambda, user must be careful not to add the
+     * same target multiple times, that would result in the
+     * lambda being executed multiple times. Set
+     *  multiTargetEnabled = false to guarantee unique action on each
+     *  touch event */
+    public void addTarget(Object ID, UITargetDelegate target, Object identifier) {
         Actions actions = targets.get(ID);
         if (actions == null) {
             actions = new Actions();
             targets.put(ID, actions);
         }
 
-        Actions.addTargetToDelegates(actions, ID, target);
+        Actions.addTargetToDelegates(actions, identifier, target);
     }
 
     /** Sample identifier of:
