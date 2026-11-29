@@ -10,10 +10,45 @@ import com.prometheussoftware.auikit.utility.ArrayUtility;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public final class UITargetManager {
 
-    private HashMap<Object, ArrayList<UITargetDelegate>> targets = new HashMap<>();
+    public static class Actions {
+        public Map<Object, UITargetDelegate.TouchDown> touchDown = new HashMap();
+        public Map<Object, UITargetDelegate.TouchUp> touchUp = new HashMap();
+        public Map<Object, UITargetDelegate.KeyDown> keyDown = new HashMap();
+        public Map<Object, UITargetDelegate.KeyUp> keyUp = new HashMap();
+
+        public static <T extends UITargetDelegate> T delegateForControlEvent (Actions actions,UITargetDelegate.UIControlEvent event, Object object) {
+            if (actions == null) return null;
+            switch (event) {
+                case TouchDown: return (T) actions.touchDown.get(object);
+                case TouchUp:   return (T) actions.touchUp.get(object);
+                case KeyDown:   return (T) actions.keyDown.get(object);
+                case KeyUp:     return (T) actions.keyUp.get(object);
+                default:        return null;
+            }
+        }
+
+        public void addTargetToDelegates(Object ID, UITargetDelegate target) {
+            addTargetToDelegates(this, ID, target);
+        }
+
+        public static void addTargetToDelegates(Actions actions, Object ID, UITargetDelegate target) {
+            if (actions == null) return;
+            if (target instanceof UITargetDelegate.TouchDown)
+                actions.touchDown.put(ID, (UITargetDelegate.TouchDown) target);
+            else if (target instanceof UITargetDelegate.TouchUp)
+                actions.touchUp.put(ID, (UITargetDelegate.TouchUp) target);
+            else if (target instanceof UITargetDelegate.KeyDown)
+                actions.keyDown.put(ID, (UITargetDelegate.KeyDown) target);
+            else if (target instanceof UITargetDelegate.KeyUp)
+                actions.keyUp.put(ID, (UITargetDelegate.KeyUp) target);
+        }
+    }
+
+    private Map<Object, Actions> targets = new HashMap();
     private Delegate delegate;
 
     /** Default is true. If true it allows a single key in targets map
@@ -42,12 +77,11 @@ public final class UITargetManager {
 
     public boolean handleOnKeyDown(int keyCode, KeyEvent event) {
         for (Object ID : targets.keySet()) {
-            for (UITargetDelegate target : targets.get(ID)) {
-                if (target instanceof UITargetDelegate.KeyDown) {
-                    if (!delegate.targetWillSetKey(target, true)) return false;
-                    UITargetDelegate.KeyDown keyDown = (UITargetDelegate.KeyDown) target;
-                    keyDown.keyPressed(delegate, keyCode);
-                }
+            Actions actions = targets.get(ID);
+            for (Object obj : actions.keyDown.keySet()) {
+                UITargetDelegate.KeyDown target = actions.keyDown.get(obj);
+                if (!delegate.targetWillSetKey(target, true)) return false;
+                target.keyPressed(delegate, keyCode);
             }
         }
         return true;
@@ -55,57 +89,81 @@ public final class UITargetManager {
 
     public boolean handleOnKeyUp(int keyCode, KeyEvent event) {
         for (Object ID : targets.keySet()) {
-            for (UITargetDelegate target : targets.get(ID)) {
-                if (target instanceof UITargetDelegate.KeyUp) {
-                    if (!delegate.targetWillSetKey(target, false)) return false;
-                    UITargetDelegate.KeyUp keyUp = (UITargetDelegate.KeyUp) target;
-                    keyUp.keyReleased(delegate, keyCode);
-                }
+            Actions actions = targets.get(ID);
+            for (Object obj : actions.keyUp.keySet()) {
+                UITargetDelegate.KeyUp target = actions.keyUp.get(obj);
+                if (!delegate.targetWillSetKey(target, false)) return false;
+                target.keyReleased(delegate, keyCode);
             }
         }
         return true;
     }
 
     public boolean handleOnTouch(View v, MotionEvent event) {
+        ArrayList<UITargetDelegate> arr = new ArrayList();
+
         for (Object ID : targets.keySet()) {
-            for (UITargetDelegate target : targets.get(ID)) {
-                if (target instanceof UITargetDelegate) {
-                    if (event.getAction() == MotionEvent.ACTION_UP) {
-                        if (target instanceof UITargetDelegate.TouchUp) {
-                            if (!delegate.targetWillSetTouch(target, false)) return false;
-                            UITargetDelegate.TouchUp touchUp = (UITargetDelegate.TouchUp) target;
-                            touchUp.controlReleased(delegate);
-                        }
-                    } else if (event.getAction() == MotionEvent.ACTION_DOWN) {
-                        if (target instanceof UITargetDelegate.TouchDown) {
-                            if (!delegate.targetWillSetTouch(target, true)) return false;
-                            UITargetDelegate.TouchDown touchDown = (UITargetDelegate.TouchDown) target;
-                            touchDown.controlPressed(delegate);
-                        }
-                    }
+            Actions actions = targets.get(ID);
+            if (actions == null) continue;
+
+            if (event.getAction() == MotionEvent.ACTION_UP) {
+                for (Object obj : actions.touchUp.keySet()) {
+                    UITargetDelegate target = actions.touchUp.get(obj);
+                    if (!delegate.targetWillSetTouch(target, false)) return false;
+                    arr.add(target);
+                }
+            }
+            else if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                for (Object obj : actions.touchDown.keySet()) {
+                    UITargetDelegate target = actions.touchDown.get(obj);
+                    if (!delegate.targetWillSetTouch(target, true)) return false;
+                    arr.add(target);
                 }
             }
         }
+
+        handleTouchEvent(arr, 0);
         return true;
+    }
+
+    private void handleTouchEvent (ArrayList<UITargetDelegate> targetDelegates, int index) {
+        if (targetDelegates.size() <= index) return;
+        UITargetDelegate target = targetDelegates.get(index);
+
+        if (target instanceof UITargetDelegate.TouchUp) {
+            UITargetDelegate.TouchUp touchUp = (UITargetDelegate.TouchUp) target;
+            touchUp.controlReleased(delegate);
+        }
+        else if (target instanceof UITargetDelegate.TouchDown) {
+            UITargetDelegate.TouchDown touchDown = (UITargetDelegate.TouchDown) target;
+            touchDown.controlPressed(delegate);
+        }
+
+        handleTouchEvent(targetDelegates, index+1);
     }
 
     //endregion
 
-
     //region targets
 
     public void setTarget(UITargetDelegate.TouchUp target) {
+        Actions actions = targets.get(this);
+        if (actions == null) {
+            actions = new Actions();
+            targets.put(this, actions);
+        }
 
-        ArrayList<UITargetDelegate> delegates = new ArrayList<>();
-        delegates.add(target);
-        targets.put(this, delegates);
+        Actions.addTargetToDelegates(actions, this, target);
     }
 
     public void setKeyTarget(UITargetDelegate.KeyUp target) {
+        Actions actions = targets.get(this);
+        if (actions == null) {
+            actions = new Actions();
+            targets.put(this, actions);
+        }
 
-        ArrayList<UITargetDelegate> delegates = new ArrayList<>();
-        delegates.add(target);
-        targets.put(this, delegates);
+        Actions.addTargetToDelegates(targets.get(this), this, target);
     }
 
     /** @apiNote It does not distinguish between different instances
@@ -115,28 +173,13 @@ public final class UITargetManager {
      *  multiTargetEnabled = false to guarantee unique action on each
      *  touch event */
     public void addTarget(Object ID, UITargetDelegate target) {
-
-        ArrayList<UITargetDelegate> delegates = targets.get(ID);
-        if (delegates == null) {
-            delegates = new ArrayList<>();
+        Actions actions = targets.get(ID);
+        if (actions == null) {
+            actions = new Actions();
+            targets.put(ID, actions);
         }
 
-        if (delegates.isEmpty() || multiTargetEnabled) {
-            addTargetToDelegates(ID, target, delegates);
-        }
-        else {
-            boolean hasTarget = false;
-
-            for (UITargetDelegate tar: delegates) {
-                if (identifierForTarget(target).equals(identifierForTarget(tar))) {
-                    hasTarget = true;
-                    break;
-                }
-            }
-            if (!hasTarget) {
-                addTargetToDelegates(ID, target, delegates);
-            }
-        }
+        Actions.addTargetToDelegates(actions, ID, target);
     }
 
     /** Sample identifier of:
@@ -151,11 +194,6 @@ public final class UITargetManager {
             return components.toString();
         }
         return "";
-    }
-
-    private void addTargetToDelegates(Object ID, UITargetDelegate target, ArrayList<UITargetDelegate> delegates) {
-        delegates.add(target);
-        targets.put(ID, delegates);
     }
 
     public void addTouchDownTarget(Object ID, UITargetDelegate.TouchDown target) {
@@ -178,7 +216,7 @@ public final class UITargetManager {
         targets.remove(target);
     }
 
-    public HashMap<Object, ArrayList<UITargetDelegate>> getTargets() {
+    public Map<Object, Actions> getTargets() {
         return targets;
     }
 

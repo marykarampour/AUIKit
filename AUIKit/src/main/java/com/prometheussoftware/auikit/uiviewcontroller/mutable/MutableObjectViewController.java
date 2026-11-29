@@ -25,6 +25,7 @@ import com.prometheussoftware.auikit.uiview.UIContainerView;
 import com.prometheussoftware.auikit.uiview.UIDatePickerView;
 import com.prometheussoftware.auikit.uiview.UIInputView;
 import com.prometheussoftware.auikit.uiview.UIScrollview;
+import com.prometheussoftware.auikit.uiview.UIStackedViews;
 import com.prometheussoftware.auikit.uiview.UITextField;
 import com.prometheussoftware.auikit.uiview.UITextView;
 import com.prometheussoftware.auikit.uiview.UIView;
@@ -51,20 +52,57 @@ import java.util.Set;
 
 public abstract class MutableObjectViewController <ObjectType extends BaseModel & MutableProtocol.Field, UpdateObjectType extends BaseModel & MutableProtocol.Field> extends UIViewController implements MutableProtocol.ViewController<ObjectType,UpdateObjectType, MutableUpdateObject<ObjectType,UpdateObjectType>>, ViewControllerTransition, ItemsListProtocol.VC, ItemsListProtocol.EditingListVC, ItemsListProtocol.VCTransitionDelegate, ItemsListProtocol.UpdateDelegate, ViewControllerTransition.Delegate, UITableViewProtocol.TableViewData {
 
-    private class Section extends BaseModel {
-        UIView header;
-        UIView footer;
-        ArrayList<UIView> cells;
+    private class Section <V extends UIView & UIControlProtocol & UIEditingAccessoryProtocol> extends UIView {
+        private UIView header;
+        private UIView footer;
+        private UIStackedViews.Vertical<V> cells;
 
-        Section(UIView header, UIView footer, ArrayList<UIView> cells) {
+        Section() {
             super();
-            this.header = header;
-            this.footer = footer;
-            this.cells = cells;
         }
 
-        UIView cellForRowAtIndexPath(IndexPath indexPath) {
-            return cells.get(indexPath.row);
+        public void setHeader(UIView header) {
+            removeSubview(this.header);
+            this.header = header;
+            addSubview(header);
+        }
+
+        public void setFooter(UIView footer) {
+            removeSubview(this.footer);
+            this.footer = footer;
+            addSubview(footer);
+        }
+
+        public void setCellViews(ArrayList<UIView> cells, Map<Integer, Integer> sizes) {
+            removeSubview(this.cells);
+            this.cells = new UIStackedViews.Vertical(cells.size(), 0, 0, 0, sizes, new ViewCreation() {
+                @Override
+                public UIView view(int index) {
+                    return cells.get(index);
+                }
+            });
+            addSubview(this.cells);
+        }
+
+        V cellForRowAtIndexPath(IndexPath indexPath) {
+            if (cells == null) return null;
+            return cells.viewAtIndex(indexPath.row);
+        }
+
+        @Override
+        public void constraintLayout() {}
+
+        protected void constraintLayout(int width, int headerHeight, int footerHeight) {
+
+            constraintHeightForView(header, headerHeight);
+            constraintWidthForView(header, width);
+            constraintHeightForView(footer, footerHeight);
+            constraintWidthForView(footer, width);
+            //TODO: Style grouped has insets and round corners
+            constraintWidthForView(cells, width);
+
+            constraintVerticallyAllSides(subUIViews(), 0, false);
+            applyConstraints();
         }
     }
 
@@ -78,7 +116,7 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
 
     protected Map<Integer, Set> selectedSets = new HashMap<>();
     protected Map<Integer, UIDatePickerView> dateCellInfoObjects = new HashMap();
-    private Map<Integer, Section> sections = new HashMap();
+    private List<Section> sections = new ArrayList();
 
     public MutableObjectViewController() {
         super();
@@ -653,7 +691,6 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
 
     //endregion
 
-
     //region table view
 
     @Override
@@ -667,7 +704,8 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
 
     @Override
     public UIView viewForHeaderInSection(int section) {
-        return UITableViewProtocol.TableViewData.super.viewForHeaderInSection(section);
+        UIView view = dequeueReusableHeaderFooterInSection(section, UITableViewProtocol.ACCESSORY_VIEW_TYPE.HEADER);
+        return view == null ? UITableViewProtocol.TableViewData.super.viewForHeaderInSection(section) : view;
     }
 
     @Override
@@ -809,20 +847,26 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         return 1;
     }
 
+    private Section sectionAtIndex(int section) {
+        if (sections == null || sections.size() <= section) return null;
+        return sections.get(section);
+    }
+
     protected UIView dequeueReusableCellForIndexPath (IndexPath indexPath) {
-        Section sec = sections.get(indexPath.section);
+        Section sec = sectionAtIndex(indexPath.section);
         if (sec == null) return null;
         return sec.cellForRowAtIndexPath(indexPath);
     }
 
     protected UIView dequeueReusableHeaderFooterInSection (int section, UITableViewProtocol.ACCESSORY_VIEW_TYPE type) {
-        return type == UITableViewProtocol.ACCESSORY_VIEW_TYPE.HEADER ? sections.get(section).header : sections.get(section).footer;
+        Section sec = sectionAtIndex(section);
+        if (sec == null) return null;
+        return type == UITableViewProtocol.ACCESSORY_VIEW_TYPE.HEADER ? sec.header : sec.footer;
     }
 
     @Override
     public UIView cellForNonDateRowAtIndexPath(IndexPath indexPath) {
 
-        UIView view = dequeueReusableCellForIndexPath(indexPath);
         int section = indexPath.section;
         MutableProtocol.FIELD_TYPE type = typeForSection(section);
         boolean isEditable = canEditSection(section);
@@ -830,6 +874,7 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         switch (type) {
             case SELECTION:
             case LABEL: {
+                UIView view = dequeueReusableCellForIndexPath(indexPath);
                 BaseTableViewCell cell;
                 if (view instanceof BaseTableViewCell)
                     cell = (BaseTableViewCell)view;
@@ -847,16 +892,21 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
             }
 
             case CHECKBOX: {
-                return radioButtonCellInSection(section, isEditable, false);
+                return radioButtonCellForIndexPath(indexPath, isEditable, false);
             }
 
             case FIELD: {
                 if (!isEditable) {
-                    return uneditableFieldCellForSectionWithStyle(section, UITableViewCell.STYLE.SUBTITLE);
+                    return uneditableFieldCellForIndexPath(indexPath, UITableViewCell.STYLE.SUBTITLE);
                 }
 
+                UIView view = dequeueReusableCellForIndexPath(indexPath);
                 IndexPath path = new IndexPath(section, rowForFieldAtIndexInSection(UIView.COLUMN_TYPE.LEFT.intValue(), section));
-                UIInputView cell = new UIInputView(textTypeForFieldAtIndexPath(path), textWidthForFieldAtIndexPath(path), App.constants().TableCell_Content_HorizontalMargin(), App.constants().Vertical_Margin());
+                UIInputView cell;
+                if (view instanceof UIInputView)
+                    cell = (UIInputView)view;
+                else
+                    cell = new UIInputView(textTypeForFieldAtIndexPath(path), textWidthForFieldAtIndexPath(path), App.constants().TableCell_Content_HorizontalMargin(), App.constants().Vertical_Margin());
 
                 cell.getButton().setImage(buttonImageForFieldAtIndexPath(path));
                 cell.getTextField().setDelegate(object().UpdatedObject);
@@ -871,7 +921,7 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
 
             case TITLE_FIELD: {
                 if (!isEditable) {
-                    return uneditableFieldCellForSectionWithStyle(section, UITableViewCell.STYLE.SUBTITLE);
+                    return uneditableFieldCellForIndexPath(indexPath, UITableViewCell.STYLE.SUBTITLE);
                 }
 
                 return textFieldCellForIndexPath(indexPath, titleForSection(section), object().UpdatedObject, new IndexPath(section, rowForFieldAtIndexInSection(UIView.COLUMN_TYPE.LEFT.intValue(), section)), valueForSection(section), placeholderTitleForSection(section));
@@ -900,9 +950,16 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
 
     private UIView textFieldCellForIndexPath(IndexPath indexPath, String title, UITextView.TextViewDelegate delegate, IndexPath viewIndexPath, String text, String placeholder) {
 
+        UIView view = dequeueReusableCellForIndexPath(indexPath);
+
         if (indexPath.row == UITableViewProtocol.TEXTVIEW_CELL_ROW.TITLE.intValue()) {
 
-            BaseTableViewCell cell = new BaseTableViewCell();
+            BaseTableViewCell cell;
+            if (view instanceof BaseTableViewCell)
+                cell = (BaseTableViewCell)view;
+            else
+                cell = new BaseTableViewCell();
+
             cell.setSeparatorHeight(0);
             cell.setSelectionStyle(UITableViewCell.SELECTION_STYLE.NONE);
             cell.setAccessoryType(UITableViewCell.ACCESSORY_TYPE.NONE);
@@ -913,17 +970,22 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         else {
             UIEdgeInsets insets = new UIEdgeInsets(App.constants().Vertical_Margin(), App.constants().TableCell_Content_HorizontalMargin(), App.constants().Vertical_Margin(), App.constants().TableCell_Content_HorizontalMargin());
 
-            UIContainerView cell = new UIContainerView(insets, new ViewCreation() {
-                @Override
-                public UIView view() {
-                    UITextField view = new UITextField();
-                    view.setHint(placeholder);
-                    view.setText(text);
-                    view.setIndexPath(viewIndexPath);
-                    view.setDelegate(delegate);
-                    return view;
-                }
-            });
+            UIContainerView cell;
+            if (view instanceof UIContainerView)
+                cell = (UIContainerView)view;
+            else
+                cell = new UIContainerView(insets, new ViewCreation() {
+                    @Override
+                    public UIView view() {
+                        UITextField view = new UITextField();
+                        view.setHint(placeholder);
+                        view.setText(text);
+                        view.setIndexPath(viewIndexPath);
+                        view.setDelegate(delegate);
+                        return view;
+                    }
+                });
+
             cell.setViewBackgroundColor(App.theme().TextField_Background_Color());
             cell.setCornerRadius(App.constants().Control_Corner_Radius());
             cell.setBorderWidth(App.constants().Border_Width());
@@ -932,23 +994,38 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
         }
     }
 
-    private UIView uneditableFieldCellForSectionWithStyle(int section, UITableViewCell.STYLE style) {
-        BaseTableViewCell cell = new BaseTableViewCell(style);
+    private UIView uneditableFieldCellForIndexPath(IndexPath indexPath, UITableViewCell.STYLE style) {
+
+        UIView view = dequeueReusableCellForIndexPath(indexPath);
+        BaseTableViewCell cell;
+        if (view instanceof BaseTableViewCell)
+            cell = (BaseTableViewCell)view;
+        else
+            cell = new BaseTableViewCell(style);
+
         cell.setSelectionStyle(UITableViewCell.SELECTION_STYLE.NONE);
         cell.setAccessoryType(UITableViewCell.ACCESSORY_TYPE.NONE);
-        cell.getLabel(UITableViewCell.LABEL_TYPE.TEXT.intValue()).setText(titleForSection(section));
-        cell.getLabel(UITableViewCell.LABEL_TYPE.DETAIL_TEXT.intValue()).setText(valueForSection(section));
+        cell.getLabel(UITableViewCell.LABEL_TYPE.TEXT.intValue()).setText(titleForSection(indexPath.section));
+        cell.getLabel(UITableViewCell.LABEL_TYPE.DETAIL_TEXT.intValue()).setText(valueForSection(indexPath.section));
         return cell;
     }
 
-    protected UICheckbox radioButtonCellInSection(int section, boolean enabled, boolean singleLine) {
-        UIEdgeInsets insets = radioButtonCellInsetsForSection(section);
-        UICheckbox cell = (UICheckbox) ObjectUtility.objectWithParams(radioButtonCellClassForSection(section), new ObjectUtility.Params(insets.getClass(), insets));
+    protected UICheckbox radioButtonCellForIndexPath(IndexPath indexPath, boolean enabled, boolean singleLine) {
+
+        UIEdgeInsets insets = radioButtonCellInsetsForSection(indexPath.section);
+        UIView view = dequeueReusableCellForIndexPath(indexPath);
+        UICheckbox cell;
+        if (view instanceof UICheckbox)
+            cell = (UICheckbox)view;
+        else {
+            cell = (UICheckbox) ObjectUtility.objectWithParams(radioButtonCellClassForSection(indexPath.section), new ObjectUtility.Params(insets.getClass(), insets));
+            cell.setMultiTargetEnabled(false);
+        }
 
         cell.getLabel(UITableViewCell.LABEL_TYPE.TEXT.intValue()).setFont(App.theme().Medium_Bold_Font());
-        cell.getLabel(UITableViewCell.LABEL_TYPE.TEXT.intValue()).setText(titleForSection(section));
+        cell.getLabel(UITableViewCell.LABEL_TYPE.TEXT.intValue()).setText(titleForSection(indexPath.section));
         cell.getLabel(UITableViewCell.LABEL_TYPE.TEXT.intValue()).getView().setGravity(Gravity.CENTER_VERTICAL);
-        cell.checkView().setOn(boolValueForSection(section));
+        cell.checkView().setOn(boolValueForSection(indexPath.section));
         cell.checkView().setEnabled(enabled);
         cell.checkView().setUserInteractionEnabled(false);
         if (!singleLine) cell.setMultiline(UITableViewCell.LABEL_TYPE.TEXT.intValue());
@@ -1432,14 +1509,15 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
             boolean hasAccessory = hasAccessoryForSection(i);
             boolean isEditing = type == MutableProtocol.FIELD_TYPE.LIST && (canAddItemToListOfType(sec) || canDeleteFromListOfType(sec));
 
-            if (isHeaderSection(i)) {
-                UIView section = viewForHeaderInSection(i);
-                views.add(section);
+            Section view = new Section();
+            ArrayList<UIView> cells = new ArrayList();
+            Map<Integer, Integer> sizes = new HashMap();
 
-                content.addSubview(section);
-                content.constraintHeightForView(section, heightForHeaderInSection(i));
-                content.constraintWidthForView(section, width);
+            if (isHeaderSection(i)) {
+                view.setHeader(viewForHeaderInSection(i));
+                //UIView footer = viewForFooterInSection(i);
             }
+
             for (int j = 0; j < numberOfRowsInSection(i); j++) {
 
                 IndexPath indexPath = new IndexPath(i, j);
@@ -1447,19 +1525,38 @@ public abstract class MutableObjectViewController <ObjectType extends BaseModel 
                 if (height == 0) continue;
 
                 UIView cell = cellForRowAtIndexPath(indexPath);
-                views.add(cell);
+                cells.add(cell);
+                sizes.put(j, height);
 
-                content.addSubview(cell);
-                content.constraintHeightForView(cell, height);
-                content.constraintWidthForView(cell, width);
+                if (cell instanceof UIControlProtocol) {
+                    if (canSelect || isEmail)
+                        setDidSelectRowAtIndexPath(cell, indexPath);
+                }
 
-                if (canSelect || isEmail)
-                    setDidSelectRowAtIndexPath(cell, indexPath);
-                if (hasAccessory)
-                    setAccessoryForRowAtIndexPath(cell, indexPath);
-                if (isEditing)
-                    setEditingForRowAtIndexPath(cell, indexPath);
+                if (cell instanceof UIEditingAccessoryProtocol) {
+                    if (hasAccessory)
+                        setAccessoryForRowAtIndexPath(cell, indexPath);
+                    if (isEditing)
+                        setEditingForRowAtIndexPath(cell, indexPath);
+                }
             }
+
+            int cellsHeight = ArrayUtility.sum(sizes.values());
+            int headerHeight = heightForHeaderInSection(i);
+            int footerHeight = heightForFooterInSection(i);
+            int totalHeight = cellsHeight + headerHeight + footerHeight;
+
+            view.setCellViews(cells, sizes);
+            view.constraintLayout(width, headerHeight, footerHeight);
+            if (sections.size() <= i)
+                sections.add(view);
+            else
+                sections.set(i, view);
+            views.add(view);
+
+            content.addSubview(view);
+            content.constraintHeightForView(view, totalHeight);
+            content.constraintWidthForView(view, width);
         }
 
         content.constraintVerticallyAllSides(views, 0, false);

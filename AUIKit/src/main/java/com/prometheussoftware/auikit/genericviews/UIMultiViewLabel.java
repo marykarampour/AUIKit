@@ -344,6 +344,10 @@ public class UIMultiViewLabel <L extends UIView, R extends UIView, C extends UIV
         return new UIEdgeInsets();
     }
 
+    public UIEdgeInsets getInsets() {
+        return insets;
+    }
+
     protected int rightPadding() {
         return 0;
     }

@@ -197,7 +197,7 @@ public interface UITableViewProtocol {
         }
 
         default int heightForFooterInSection(int section) {
-            return App.constants().Table_Section_Header_Height();
+            return 0;
         }
 
         default UIView viewForHeaderInSection(int section) {

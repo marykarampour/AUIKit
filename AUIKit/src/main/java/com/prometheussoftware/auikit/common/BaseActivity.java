@@ -13,9 +13,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import com.prometheussoftware.auikit.classes.UITargetDelegate;
 import com.prometheussoftware.auikit.classes.UITargetManager;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-
 public class BaseActivity extends AppCompatActivity implements UITargetManager.Delegate {
 
     public static final int DOCUMENT_PICKER_REQUEST_CODE = 1000;
@@ -119,10 +116,6 @@ public class BaseActivity extends AppCompatActivity implements UITargetManager.D
 
     public void removeTarget(UITargetDelegate target) {
         targetManager.removeTarget(target);
-    }
-
-    public HashMap<Object, ArrayList<UITargetDelegate>> getTargets() {
-        return targetManager.getTargets();
     }
 
     public boolean isMultiTargetEnabled() {

@@ -5,6 +5,7 @@ import com.prometheussoftware.auikit.common.Constants;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Predicate;
@@ -37,7 +38,7 @@ public class ArrayUtility {
         return string;
     }
 
-    public static int sum (List<Integer> array) {
+    public static int sum (Collection<Integer> array) {
         int total = 0;
         for (int i : array) {
             total += i;

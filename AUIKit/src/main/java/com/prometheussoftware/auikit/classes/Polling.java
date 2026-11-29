@@ -4,6 +4,7 @@ import android.os.Handler;
 
 import com.prometheussoftware.auikit.callback.CompletionCallback;
 
+//TODO: Create NSTImer - this is scheduledTimerWithTimeInterval: target: selector: userInfo: repeats:
 public class Polling {
 
     private Handler handler = new Handler();

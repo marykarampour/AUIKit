@@ -13,9 +13,6 @@ import com.prometheussoftware.auikit.model.Identifier;
 import com.prometheussoftware.auikit.model.IndexPath;
 import com.prometheussoftware.auikit.uiview.protocols.UIControlProtocol;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-
 public class UIControl extends UIView implements View.OnTouchListener, UITargetManager.Delegate, UITargetDelegate.Sender, UIControlProtocol {
 
     private UITargetManager targetManager = new UITargetManager(this);
@@ -203,14 +200,12 @@ public class UIControl extends UIView implements View.OnTouchListener, UITargetM
         targetManager.removeTarget(target);
     }
 
-    public HashMap<Object, ArrayList<UITargetDelegate>> getTargets() {
-        return targetManager.getTargets();
-    }
-
+    @Override
     public boolean isMultiTargetEnabled() {
         return targetManager.isMultiTargetEnabled();
     }
 
+    @Override
     public void setMultiTargetEnabled(boolean multiTargetEnabled) {
         targetManager.setMultiTargetEnabled(multiTargetEnabled);
     }
@@ -225,7 +220,7 @@ public class UIControl extends UIView implements View.OnTouchListener, UITargetM
     public boolean targetWillSetTouch(UITargetDelegate target, boolean down) {
         setHighlighted(down);
 
-        if (!down) {
+        if (!down) {//TODO: !
             long currentTouchUpTimeStamp = SystemClock.elapsedRealtime();
             if (currentTouchUpTimeStamp - lastTouchUpTimeStamp < DOUBLE_TAP_INTERVAL)
                 return false;

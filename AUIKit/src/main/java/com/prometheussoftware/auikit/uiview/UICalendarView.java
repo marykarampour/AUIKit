@@ -48,7 +48,7 @@ public class UICalendarView extends UIView implements UIControlProtocol {
     }
 
     protected static int calendarSize() {
-        return Dimensions.Int_256();
+        return Dimensions.Int_320();
     }
 
     public int estimatedHeight() {
