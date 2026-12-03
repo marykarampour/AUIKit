@@ -10,20 +10,20 @@ public class UIContainerView <V extends UIView> extends UIView {
     private UISingleLayerView layerView;
     private UIEdgeInsets insets = new UIEdgeInsets();
 
-    //** @param handler Returns a UIVIew that will be added and constrainted to self. */
-    public UIContainerView(UIEdgeInsets insets, ViewCreation<V> viewCreationHandler) {
+    /** @param handler Returns a UIVIew that will be added and constrainted to self. */
+    public UIContainerView(UIEdgeInsets insets, ViewCreation<V> handler) {
         super();
         this.insets = insets;
         layerView = new UISingleLayerView<>();
-        view = viewCreationHandler.view();
+        view = handler.view();
         layerView.setView(view);
     }
 
-    //** @param handler Returns a UIVIew that will be added and constrainted to self. */
-    public UIContainerView(ViewCreation<V> viewCreationHandler) {
+    /** @param handler Returns a UIVIew that will be added and constrainted to self. */
+    public UIContainerView(ViewCreation<V> handler) {
         super();
         layerView = new UISingleLayerView<>();
-        view = viewCreationHandler.view();
+        view = handler.view();
         layerView.setView(view);
     }
 

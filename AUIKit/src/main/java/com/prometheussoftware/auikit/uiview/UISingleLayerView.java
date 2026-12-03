@@ -71,13 +71,15 @@ public class UISingleLayerView <U extends UIView> extends UIView {
     }
 
     public void setView(U view) {
+        layer.removeView(this.view);
         this.view = view;
-        view.setBackgroundColor(Color.TRANSPARENT);
 
+        view.setBackgroundColor(Color.TRANSPARENT);
         ViewUtility.addViewWithID(layer, this);
+
         ConstraintLayout.LayoutParams params = new ConstraintLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
         view.setLayoutParams(params);
-        layer.addView(view);
+        ViewUtility.addViewWithID(view, layer);
     }
 
     protected void createView() {

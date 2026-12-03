@@ -13,6 +13,7 @@ import android.view.animation.AccelerateInterpolator;
 
 import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.constraintlayout.widget.ConstraintSet;
+import androidx.constraintlayout.core.widgets.Optimizer;
 
 import com.prometheussoftware.auikit.callback.CompletionCallback;
 import com.prometheussoftware.auikit.classes.UIColor;
@@ -56,20 +57,31 @@ public class UIView extends ConstraintLayout implements UIViewProtocol {
 
     public UIView() {
         super(activity);
+        setOptimizationLevel(constraintOptimization());
         ViewUtility.setViewID(this);
     }
 
     public UIView(Rect frame) {
         super(activity);
+        setOptimizationLevel(constraintOptimization());
         ViewUtility.setViewID(this);
         setFrame(frame);
+    }
+
+    /** @brief Called in constructors.
+     * Without setting this to default, Optimizer.OPTIMIZATION_STANDARD
+     * is used which causes about 7 times more delays due to excessive measuring.
+     * @return Default is Optimizer.OPTIMIZATION_BARRIER | Optimizer.OPTIMIZATION_CACHE_MEASURES */
+    protected int constraintOptimization() {
+        return Optimizer.OPTIMIZATION_BARRIER | Optimizer.OPTIMIZATION_CACHE_MEASURES;
     }
 
     //region visibility
 
     /** Do NOT call this directly, the OS might reset to VISIBLE
      * Use setHidden or setGone */
-    @Override public void setVisibility(int visibility) {
+    @Override
+    public void setVisibility(int visibility) {
         if (selfSetOpacity) {
             selfSetOpacity = false;
             super.setVisibility(visibility);
