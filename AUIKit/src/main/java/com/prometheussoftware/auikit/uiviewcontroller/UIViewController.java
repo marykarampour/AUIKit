@@ -101,7 +101,10 @@ public class UIViewController <V extends UIView> extends BaseModel implements Li
     //region life cycle
 
     @Override public void loadView() {
-        setView((V)new UIView(new Rect(0, 0, Constants.Screen_Size().getWidth(), Constants.Screen_Size().getHeight())));
+        V rootView = (V)new UIView(new Rect(0, 0, Constants.Screen_Size().getWidth(), Constants.Screen_Size().getHeight()));
+        rootView.setMinWidth(0);
+        rootView.setMinHeight(0);
+        setView(rootView);
         view().setBackgroundColor(Color.WHITE);
     }
 
