@@ -11,12 +11,12 @@ public class UITableView extends UISingleView <RecyclerView> {
     private int orientation = RecyclerView.VERTICAL;
 
     public UITableView() {
-        super();
+        this(RecyclerView.VERTICAL);
     }
 
-    public UITableView(int ori) {
+    public UITableView(int orientation) {
         super();
-        orientation = ori;
+        layoutManager.setOrientation(orientation);
     }
 
     @Override public void initView() {
